@@ -255,6 +255,7 @@ struct NcxCpuExpertPool::Impl {
     RowsDotQFn qdot = nullptr;
     bool use_q = false;
     bool allow_avxvnni = true;
+    bool batch_use_q = false;
     uint8_t s3perm[64] = {};     // S3_K activation order of the active int8 kernels
     struct QBuf {
         std::vector<int8_t> qn, qs, qm;
@@ -352,7 +353,7 @@ struct NcxCpuExpertPool::Impl {
             } else if (M == 1) {
                 const int j = mj[0];
                 if (iq_dot && j0.c1 >= DC_IQ1_S && j0.c1 <= DC_Q8_0) iq_dot(j0.c1, j0.slab, W1_COLS, bb * P1_BLK, P1_BLK, xs[0], h[0]);
-                else if (use_q && !is_gguf_iq_code(j0.c1)) qdot(T, j0.c1, j0.slab, W1_ROWS, W1_COLS, bb * P1_BLK, P1_BLK, xs[0], q1.at((size_t)q1idx[(size_t)j] * W1_COLS), h[0]);
+                else if (batch_use_q && !is_gguf_iq_code(j0.c1)) qdot(T, j0.c1, j0.slab, W1_ROWS, W1_COLS, bb * P1_BLK, P1_BLK, xs[0], q1.at((size_t)q1idx[(size_t)j] * W1_COLS), h[0]);
                 else dot(T, j0.c1, j0.slab, W1_ROWS, W1_COLS, bb * P1_BLK, P1_BLK, xs[0], h[0]);
             } else {
                 float* outs[UMAX];
@@ -365,7 +366,7 @@ struct NcxCpuExpertPool::Impl {
                 post(hm, pmode);
                 const size_t off = (size_t)mj[m] * W1_ROWS + (size_t)bb * P1_BLK;
                 std::memcpy(a_buf.data() + off, hm, sizeof(float) * P1_BLK);
-                if (use_q) q2.quant(hm, P1_BLK, off, s3perm);
+                if (batch_use_q) q2.quant(hm, P1_BLK, off, s3perm);
             }
         }
     }
@@ -396,7 +397,7 @@ struct NcxCpuExpertPool::Impl {
             const int j = mj[0];
             if (iq_dot && j0.c2 >= DC_IQ1_S && j0.c2 <= DC_Q8_0)
                 iq_dot(j0.c2, w2_base, W2_COLS, r0, nr, a_buf.data() + (size_t)j * W1_ROWS, j0.y + r0);
-            else if (use_q && !is_gguf_iq_code(j0.c2))
+            else if (batch_use_q && !is_gguf_iq_code(j0.c2))
                 qdot(T, j0.c2, w2_base, W2_ROWS, W2_COLS, r0, nr, a_buf.data() + (size_t)j * W1_ROWS,
                      q2.at((size_t)j * W1_ROWS), j0.y + r0);
             else
@@ -625,7 +626,18 @@ void NcxCpuExpertPool::submit(const NcxCpuExpertJob* jobs, int n) {
     I.mem.clear();
     I.ustart.clear();
     I.ulen.clear();
-    if (I.group && !I.use_q && n > 1) {
+    // GGUF IQ kernels use Q8_K activations directly and never read MXFP4 q1/q2 buffers.
+    // Keep multi-row grouping active and skip unused MXFP4 INT8 quantization when all jobs are IQ.
+    bool all_iq = (I.iq_quant != nullptr && I.iq_qdot != nullptr);
+    if (all_iq) {
+        for (int j = 0; j < n; ++j) {
+            const bool c1_iq = (jobs[j].c1 >= DC_IQ1_S && jobs[j].c1 <= DC_Q8_0);
+            const bool c2_iq = (jobs[j].c2 >= DC_IQ1_S && jobs[j].c2 <= DC_Q8_0);
+            if (!c1_iq || !c2_iq) { all_iq = false; break; }
+        }
+    }
+    I.batch_use_q = I.use_q && !all_iq;
+    if (I.group && !I.batch_use_q && n > 1) {
         I.sortbuf.resize((size_t)n);
         for (int j = 0; j < n; ++j) I.sortbuf[(size_t)j] = {jobs[j].slab, j};
         std::sort(I.sortbuf.begin(), I.sortbuf.end());
@@ -684,7 +696,7 @@ void NcxCpuExpertPool::submit(const NcxCpuExpertJob* jobs, int n) {
     I.zh_buf.resize(need_zh * W1_COLS);
     size_t zi = 0;
     // whole-unit layout: H z is computed by the worker that runs the unit (keeps this serial setup short)
-    const bool lazy_zh = I.whole && !I.use_q;
+    const bool lazy_zh = I.whole && !I.batch_use_q;
     for (int j = 0; j < n; ++j) {
         const NcxCpuExpertJob& jb = jobs[j];
         if (!(jb.flags & 1)) { I.x1[(size_t)j] = jb.z; continue; }
@@ -734,7 +746,7 @@ void NcxCpuExpertPool::submit(const NcxCpuExpertJob* jobs, int n) {
     } else {
         I.iq_q1idx.clear();
     }
-    if (I.use_q) {
+    if (I.batch_use_q) {
         // quantise each distinct W1 input once
         I.q1idx.resize((size_t)n);
         I.q1.resize((size_t)n * W1_COLS);
