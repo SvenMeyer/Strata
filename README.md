@@ -8,7 +8,7 @@
 
 1. **Build `ncx`** for RTX 40xx (`sm_89`):
    ```bash
-   git clone https://github.com/SvenMeyer/Strata.git && cd Strata
+   git clone -b rtx40xx-8gb https://github.com/SvenMeyer/Strata.git && cd Strata
    cmake -S engine/src/nemochonk -B build-ncx -G Ninja \
      -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89-real
    cmake --build build-ncx --target ncx -j
