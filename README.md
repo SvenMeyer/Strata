@@ -1,3 +1,34 @@
+# Strata — RTX 40xx 8 GB + >64 GB RAM Fork
+
+> **Scope:** This fork of [`Niko1221/Strata`](https://github.com/Niko1221/Strata) (`v0.2.47`) is **only tested and optimized for an NVIDIA RTX 40xx 8 GB GPU (`sm_89`) paired with >64 GB CPU RAM** (Dell XPS 15 9530: RTX 4070 Laptop 8 GB @ 35 W, i7-13700H AVX-VNNI, 128 GB DDR5, Linux).
+>
+> It layers our open `ncx` NemoChonk-Nano-95B optimization & CI PRs ([#11636](https://github.com/Niko1221/Strata/pull/11636), [#11608](https://github.com/Niko1221/Strata/pull/11608), [#11442](https://github.com/Niko1221/Strata/pull/11442), [#12706](https://github.com/Niko1221/Strata/pull/12706)) on top of `v0.2.47`. Full benchmarks, launchers, and interactive reports live in [`SvenMeyer/local-llm-bench`](https://github.com/SvenMeyer/local-llm-bench).
+
+## Quick Start (RTX 40xx 8 GB + >64 GB RAM)
+
+1. **Build `ncx`** for RTX 40xx (`sm_89`):
+   ```bash
+   git clone https://github.com/SvenMeyer/Strata.git && cd Strata
+   cmake -S engine/src/nemochonk -B build-ncx -G Ninja \
+     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89-real
+   cmake --build build-ncx --target ncx -j
+   ```
+2. **Get the model:** install official Strata (see below) and download [`unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF`](https://huggingface.co/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF) (`UD-Q4_K_XL`, ~49.7 GiB) plus the optional `DMTP-5` drafter (`NemoChonk-Nano-95B-A7B-DMTP5.strata`).
+3. **Run** via [`local-llm-bench`](https://github.com/SvenMeyer/local-llm-bench)'s ready-made HTTP/WebUI launcher (`EXE=$PWD/build-ncx/ncx ./launchers/nemochonk-nano-95b-strata-serve.sh`), or pass these tuned flags to `ncx serve` through Strata Control:
+   ```bash
+   NCX_CPU_INT8=1 NCX_SCRATCH_MAX=16 NCX_TMAX=128 NCX_PP_CHUNK=8192 \
+     ./build-ncx/ncx serve --model <UD-Q4_K_XL-00001-of-00002.gguf> \
+     --ctx 131072 --kv q8_0 --kv-resident 16384 --spec 1 --dmtp5 <DMTP5.strata> --cpu-experts 10
+   ```
+
+## Optimizing for Other Hardware
+
+- **GPU architecture:** Set `-DCMAKE_CUDA_ARCHITECTURES=<arch>-real` at CMake configure time to match your GPU (e.g. `86-real` for RTX 30xx, `89-real` for RTX 40xx, `120a-real` for RTX 50xx; omit the flag to build Strata's multi-SM fatbin).
+- **Power & thermal limits:** GPU clock caps and CPU power limits (e.g. `POWERCAP=1` in our laptop scripts) are **only needed on tightly power- and thermally constrained hardware** such as thin laptops. Desktops and well-cooled workstations should run at stock power.
+- **Different VRAM, RAM, or CPU setups:** Run an automated parameter sweep (e.g. driven by a coding AI agent) over `--kv-resident`, `--cpu-experts`, `NCX_SCRATCH_MAX`, `NCX_TMAX`, and `NCX_PP_CHUNK` to tune throughput and VRAM headroom for your machine.
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
